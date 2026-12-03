@@ -103,6 +103,7 @@ async function main() {
       const state = await loadState(runDir, loaded.definition);
       state.frontier = [start];
       state.rerunFrom = start;
+      state.rerunSequence = state.sequence ?? 0;
       state.rerunRequested = true;
       const reachable = new Set([start]);
       const pending = [start];

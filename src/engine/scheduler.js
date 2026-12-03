@@ -12,6 +12,13 @@ const process = /** @type {any} */ (globalThis).process;
 const attemptDir = (runDir, step, version) =>
   path.join(runDir, "steps", step.id, `v${version}`, "a1");
 
+function isStaleRerunOptional(artifact, state) {
+  const producer = artifact?.producer;
+  if (!state.rerunReachable?.includes(producer)) return false;
+  const completedSequence = state.steps[producer]?.completedSequence;
+  return completedSequence === undefined || completedSequence <= state.rerunSequence;
+}
+
 /** @param {{definition: any, definitionDir: string, runDir: string, state: any, gateway: Function, parallel?: number}} options */
 export async function schedule(
   { definition, definitionDir, runDir, state, gateway, parallel = 4 },
@@ -24,6 +31,7 @@ export async function schedule(
       if (!state.frontier.length) {
         state.status = "completed";
         delete state.rerunReachable;
+        delete state.rerunSequence;
         break;
       }
       const batch = [];
@@ -183,6 +191,7 @@ async function execute(
   }
   for (const id of step.optionalInputs ?? []) {
     if (!Object.hasOwn(inputs, id) && state.artifacts[id] &&
+      !isStaleRerunOptional(state.artifacts[id], state) &&
       await exists(state.artifacts[id].path)) {
       inputs[id] = await readText(state.artifacts[id].path);
     }
@@ -368,7 +377,8 @@ async function executeMap({ step, version, definition, definitionDir, runDir, st
           }
           for (const id of inner.optionalInputs ?? []) {
             const artifact = artifacts[id] ?? state.artifacts[id];
-            if (!Object.hasOwn(inputs, id) && artifact && await exists(artifact.path)) {
+            if (!Object.hasOwn(inputs, id) && artifact &&
+              !isStaleRerunOptional(artifact, state) && await exists(artifact.path)) {
               inputs[id] = await readText(artifact.path);
             }
           }

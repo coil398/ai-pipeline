@@ -746,6 +746,45 @@ test("rerun from a completed join keeps it waiting for fresh upstream completion
   assert.equal(state.rerunFrom, "join");
 });
 
+test("rerun skips stale reachable optional inputs until their producer completes again", async (t) => {
+  const temp = await setup();
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const dir = path.join(temp, "wf"); await mkdir(dir);
+  await writeFile(path.join(dir, "role.md"), "Respond.");
+  const workflow = path.join(dir, "workflow.json");
+  const definition = { id: "rerun-optional", inputs: {}, steps: [
+    textStep("A", [], "x", ["C", "B"]),
+    textStep("B", ["x"], "y", ["C"]),
+    { ...textStep("C", ["x"], "z", []), optionalInputs: ["y"] },
+  ] };
+  await writeFile(workflow, JSON.stringify(definition));
+  const runs = path.join(temp, "runs"), fixture = path.join(temp, "fixture");
+  await mkdir(fixture);
+  await writeFile(path.join(fixture, "A.md"), "x-old");
+  await writeFile(path.join(fixture, "B.md"), "y-old");
+  await writeFile(path.join(fixture, "C.md"), "z");
+  run(["run", workflow, "--run-id", "optional", ...opts(runs), "--parallel", "1", "--llm", fixture]);
+  const runDir = path.join(runs, "optional");
+  let state = JSON.parse(await readFile(path.join(runDir, "state.json"), "utf8"));
+  assert.equal(state.status, "completed", state.error);
+  assert.equal(state.steps.B.attempts, 1);
+  assert.equal(state.steps.C.attempts, 2);
+  assert.match(await readFile(path.join(runDir, "steps/C/v2/a1/prompt.md"), "utf8"), /y-old/);
+
+  await writeFile(path.join(fixture, "A.md"), "x-new");
+  await writeFile(path.join(fixture, "B.md"), "y-new");
+  run(["rerun", "--run-id", "optional", "--from", "A", ...opts(runs), "--parallel", "1", "--llm", fixture]);
+  state = JSON.parse(await readFile(path.join(runDir, "state.json"), "utf8"));
+  assert.equal(state.status, "completed", state.error);
+  assert.equal(state.steps.B.attempts, 2);
+  assert.equal(state.steps.C.attempts, 4);
+  const firstRerunPrompt = await readFile(path.join(runDir, "steps/C/v3/a1/prompt.md"), "utf8");
+  assert.doesNotMatch(firstRerunPrompt, /y-old/);
+  assert.doesNotMatch(firstRerunPrompt, /y-new/);
+  assert.match(await readFile(path.join(runDir, "steps/C/v4/a1/prompt.md"), "utf8"), /y-new/);
+  assert.equal(Object.hasOwn(state, "rerunSequence"), false);
+});
+
 test("rerun from one branch reuses completed unreachable join inputs and reruns downstream", async (t) => {
   const temp = await setup();
   t.after(() => rm(temp, { recursive: true, force: true }));
