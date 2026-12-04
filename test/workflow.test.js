@@ -785,6 +785,37 @@ test("rerun skips stale reachable optional inputs until their producer completes
   assert.equal(Object.hasOwn(state, "rerunSequence"), false);
 });
 
+test("rerun keeps an earlier producer's optional output across a backward route", async (t) => {
+  const temp = await setup();
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const dir = path.join(temp, "wf"); await mkdir(dir);
+  await writeFile(path.join(dir, "role.md"), "Respond.");
+  const workflow = path.join(dir, "workflow.json");
+  const definition = { id: "rerun-backward-optional", inputs: {}, steps: [
+    textStep("P", [], "p", ["Q"]),
+    textStep("Q", ["p"], "q", ["R"]),
+    { ...textStep("R", ["q"], "route", ["decision"]), optionalInputs: ["p"] },
+    { id: "decision", kind: "decide", source: "route", cases: [{ when: ["BACK"], goto: "P", max: 1 }], default: "end" },
+    command("end", []),
+  ] };
+  await writeFile(workflow, JSON.stringify(definition));
+  const runs = path.join(temp, "runs"), fixture = path.join(temp, "fixture");
+  await mkdir(fixture);
+  await writeFile(path.join(fixture, "P.md"), "p-existing");
+  await writeFile(path.join(fixture, "Q.md"), "q-existing");
+  await writeFile(path.join(fixture, "R.md"), "END");
+  run(["run", workflow, "--run-id", "backward-optional", ...opts(runs), "--parallel", "1", "--llm", fixture]);
+  const runDir = path.join(runs, "backward-optional");
+  let state = JSON.parse(await readFile(path.join(runDir, "state.json"), "utf8"));
+  assert.equal(state.status, "completed", state.error);
+
+  await writeFile(path.join(fixture, "R.md"), "BACK");
+  run(["rerun", "--run-id", "backward-optional", "--from", "R", ...opts(runs), "--parallel", "1", "--llm", fixture]);
+  state = JSON.parse(await readFile(path.join(runDir, "state.json"), "utf8"));
+  assert.equal(state.status, "completed", state.error);
+  assert.match(await readFile(path.join(runDir, "steps/R/v2/a1/prompt.md"), "utf8"), /p-existing/);
+});
+
 test("rerun from one branch reuses completed unreachable join inputs and reruns downstream", async (t) => {
   const temp = await setup();
   t.after(() => rm(temp, { recursive: true, force: true }));

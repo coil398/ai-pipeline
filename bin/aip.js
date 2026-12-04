@@ -106,6 +106,7 @@ async function main() {
       state.rerunSequence = state.sequence ?? 0;
       state.rerunRequested = true;
       const reachable = new Set([start]);
+      const downstream = new Set([start]);
       const pending = [start];
       while (pending.length) {
         const id = pending.pop();
@@ -116,9 +117,23 @@ async function main() {
           : step.next ?? (loaded.definition.steps[index + 1] ? [loaded.definition.steps[index + 1].id] : []);
         for (const target of next) if (!reachable.has(target)) { reachable.add(target); pending.push(target); }
       }
-      state.rerunReachable = loaded.definition.steps.find((step) => step.id === start).waitFor?.length
+      const forwardPending = [start];
+      while (forwardPending.length) {
+        const id = forwardPending.pop();
+        const step = loaded.definition.steps.find((item) => item.id === id);
+        const index = loaded.definition.steps.indexOf(step);
+        const next = step.kind === "decide"
+          ? [...step.cases.filter((item) => item.max === undefined).map((item) => item.goto), ...(step.default ? [step.default] : [])]
+          : step.next ?? (loaded.definition.steps[index + 1] ? [loaded.definition.steps[index + 1].id] : []);
+        for (const target of next) if (!downstream.has(target)) { downstream.add(target); forwardPending.push(target); }
+      }
+      const waitsForUpstream = loaded.definition.steps.find((step) => step.id === start).waitFor?.length;
+      state.rerunReachable = waitsForUpstream
         ? loaded.definition.steps.map((step) => step.id)
         : [...reachable];
+      state.rerunDownstream = waitsForUpstream
+        ? loaded.definition.steps.map((step) => step.id)
+        : [...downstream];
       for (const step of loaded.definition.steps) {
         const record = state.steps[step.id];
         delete record.pendingSelection;

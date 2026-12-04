@@ -14,7 +14,7 @@ const attemptDir = (runDir, step, version) =>
 
 function isStaleRerunOptional(artifact, state) {
   const producer = artifact?.producer;
-  if (!state.rerunReachable?.includes(producer)) return false;
+  if (!state.rerunDownstream?.includes(producer)) return false;
   const completedSequence = state.steps[producer]?.completedSequence;
   return completedSequence === undefined || completedSequence <= state.rerunSequence;
 }
@@ -31,6 +31,7 @@ export async function schedule(
       if (!state.frontier.length) {
         state.status = "completed";
         delete state.rerunReachable;
+        delete state.rerunDownstream;
         delete state.rerunSequence;
         break;
       }
