@@ -87,10 +87,15 @@ export async function execGateway(gateway, request) {
               path.resolve(workdir, gateway.outputFile),
               "utf8",
             );
-            if (fileText.length > 0) text = fileText;
+            if (fileText.trim().length > 0) text = fileText;
           } catch (error) {
             if (error.code !== "ENOENT") return reject(error);
           }
+        }
+        if (!text.trim()) {
+          const error = /** @type {any} */ (new Error("empty response"));
+          error.kind = "transient";
+          return reject(error);
         }
         resolve({
           text,

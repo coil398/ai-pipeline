@@ -748,10 +748,10 @@ test("cooldown route is skipped and expired route is selected after earliest coo
         }],
       },
       gateways: {
-        first: { kind: "exec", argv: ["node", "-e", "process.stdin.resume()"] },
+        first: { kind: "exec", argv: ["node", "-e", "process.stdin.resume();console.log('ok')"] },
         second: {
           kind: "exec",
-          argv: ["node", "-e", "process.stdin.resume()"],
+          argv: ["node", "-e", "process.stdin.resume();console.log('ok')"],
         },
       },
     });
@@ -935,6 +935,15 @@ test("exec gateway uses a non-empty outputFile and falls back to stdout otherwis
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
+});
+test("exec gateway rejects an empty stdout response as transient", async () => {
+  const { execGateway } = await import("../src/llm/gateways/exec.js");
+  await assert.rejects(
+    execGateway({
+      argv: [process.execPath, "-e", "process.stdout.write('\\n')"],
+    }, { model: "m", prompt: "p" }),
+    (error) => error.kind === "transient" && error.message === "empty response",
+  );
 });
 test("exec gateway runs in its work directory and expands {workdir}", async () => {
   const { execGateway } = await import("../src/llm/gateways/exec.js");
