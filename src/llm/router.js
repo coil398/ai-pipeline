@@ -6,6 +6,7 @@ import { execGateway } from "./gateways/exec.js";
 import { atomicJson, exists, readJson } from "../io/files.js";
 import { acquireLease } from "../engine/lease.js";
 import { log } from "../io/log.js";
+import { checkAccept, recordRejected } from "./accept.js";
 
 const DEFAULT_COOLDOWN = 60 * 60 * 1000;
 const activeCalls = new Map();
@@ -13,8 +14,8 @@ const cooldownPath = () =>
   process.env.AIP_COOLDOWN_PATH ??
     path.join(os.homedir(), ".cache", "ai-pipeline", "cooldown.json");
 
-/** @param {{route:string,prompt:string,routes:Record<string,Array<{gateway:string,model:string,effort?:string}>>,gateways:Record<string,any>,attemptDir?:string}} options */
-export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}, attemptDir, now = () => Date.now() }) {
+/** @param {{route:string,prompt:string,routes:Record<string,Array<{gateway:string,model:string,effort?:string}>>,gateways:Record<string,any>,attemptDir?:string,accept?:{json?:true,pattern?:string},runId?:string,stepId?:string}} options */
+export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}, attemptDir, accept, runId, stepId, now = () => Date.now() }) {
   const routeEntries = routes[route];
   let entries = routeEntries?.length
     ? expandRouteEntries(routeEntries, fallbacks)
@@ -34,6 +35,8 @@ export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}
   const tried = [];
   const transientEntries = new Set();
   let lastTransientError;
+  const rejections = new Map();
+  let rejectedCount = 0;
   for (;;) {
     const cooldowns = await loadCooldowns();
     const available = entries.filter((entry) =>
@@ -60,7 +63,9 @@ export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}
       await delay(waitMs);
       continue;
     }
-    for (const entry of available) {
+    const queue = [...available];
+    while (queue.length) {
+      const entry = queue.shift();
       const gateway = gateways[entry.gateway];
       if (!gateway) throw new Error(`unknown gateway: ${entry.gateway}`);
       try {
@@ -113,6 +118,32 @@ export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}
           : (() => {
             throw new Error(`unsupported gateway kind: ${gateway.kind}`);
           })();
+        const reason = accept ? checkAccept(accept, result.text).reason : undefined;
+        if (reason) {
+          const file = await recordRejected({
+            dir: attemptDir, number: ++rejectedCount, response: result.text, reason,
+            runId, stepId, gateway: entry.gateway, model: entry.model,
+          });
+          tried.push({
+            gateway: entry.gateway,
+            model: entry.model,
+            effort: entry.effort,
+            result: "rejected",
+            error: reason,
+            ...(result.usage ? { usage: result.usage } : {}),
+          });
+          const key = entryKey(entry);
+          rejections.set(key, (rejections.get(key) ?? 0) + 1);
+          if (rejections.get(key) < 2) {
+            queue.unshift(entry);
+          } else {
+            transientEntries.add(key);
+            lastTransientError = Object.assign(new Error(
+              `response does not match accept: ${reason}${file ? `; saved to ${file}` : ""}`,
+            ), { kind: "transient" });
+          }
+          continue;
+        }
         tried.push({
           gateway: entry.gateway,
           model: entry.model,

@@ -3,7 +3,7 @@ import { exists, readJson } from "../io/files.js";
 
 const process = /** @type {any} */ (globalThis).process;
 
-/** @typedef {{ id: string, kind: 'llm'|'exec'|'decide', inputs?: string[], optionalInputs?: string[], role?: string, route?: string, output?: string, outputs?: string[], argv?: string[], component?: string, source?: string, field?: string, cases?: Array<{when: string[], goto: string, max?: number}>, next?: string[], waitFor?: string[], default?: string }} WorkflowStep */
+/** @typedef {{ id: string, kind: 'llm'|'exec'|'decide', inputs?: string[], optionalInputs?: string[], role?: string, route?: string, output?: string, outputs?: string[], argv?: string[], component?: string, source?: string, field?: string, cases?: Array<{when: string[], goto: string, max?: number}>, next?: string[], waitFor?: string[], default?: string, accept?: {json?: true, pattern?: string} }} WorkflowStep */
 /** @typedef {{ id: string, inputs: Record<string, string>, components?: string, steps: WorkflowStep[] }} Workflow */
 
 /** @param {string} file @param {Record<string, string>} [inputOverrides] @param {{componentsDir?: string}} [options] @returns {Promise<{definition: Workflow, file: string, directory: string}>} */
@@ -64,6 +64,7 @@ export function validateDefinition(definition) {
     if (!["llm", "exec", "decide", "map"].includes(step.kind)) {
       throw new Error(`invalid kind for ${step.id}`);
     }
+    validateAccept(step);
     for (const key of ["inputs", "optionalInputs"]) {
       if (step[key] !== undefined && (!Array.isArray(step[key]) ||
         step[key].some((input) => typeof input !== "string"))) {
@@ -94,6 +95,7 @@ export function validateDefinition(definition) {
       if (!inner || typeof inner.id !== "string" || ids.has(inner.id) || innerIds.has(inner.id)) throw new Error(`invalid or duplicate step id: ${inner?.id}`);
       innerIds.add(inner.id);
       if (!["exec", "llm"].includes(inner.kind)) throw new Error(`invalid kind for ${inner.id}`);
+      validateAccept(inner);
       if (inner.next !== undefined || inner.waitFor !== undefined || inner.goto !== undefined) throw new Error(`invalid inner control flow: ${inner.id}`);
       for (const key of ["inputs", "optionalInputs"]) {
         if (inner[key] !== undefined && (!Array.isArray(inner[key]) || inner[key].some((v) => typeof v !== "string"))) throw new Error(`invalid ${key} for ${inner.id}`);
@@ -165,6 +167,25 @@ export function validateDefinition(definition) {
           throw new Error(`unknown goto target ${item.goto} in ${step.id}`);
         }
       }
+    }
+  }
+}
+
+function validateAccept(step) {
+  const { accept } = step;
+  if (accept === undefined) return;
+  if (step.kind !== "llm") throw new Error(`accept is only allowed on llm steps: ${step.id}`);
+  if (
+    !accept || typeof accept !== "object" || Array.isArray(accept) || !Object.keys(accept).length ||
+    Object.keys(accept).some((key) => !["json", "pattern"].includes(key)) ||
+    (accept.json !== undefined && accept.json !== true) ||
+    (accept.pattern !== undefined && typeof accept.pattern !== "string")
+  ) throw new Error(`invalid accept for ${step.id}`);
+  if (accept.pattern !== undefined) {
+    try {
+      new RegExp(accept.pattern, "mu");
+    } catch (error) {
+      throw new Error(`invalid accept pattern for ${step.id}: ${error.message}`);
     }
   }
 }

@@ -24,6 +24,31 @@ When the frontier is empty, the run is `completed`. If pending steps cannot exec
 - `exec`: exactly one of `argv` or `component`, plus `inputs` and `outputs`. The process receives `AIP_MANIFEST`, a JSON file containing run and step ids, version, input paths with previous versions, and output paths.
 - `decide`: `source`, `cases` containing `when` arrays, `goto` IDs, and an optional positive integer `max`, plus an optional `default` ID. A decide-level `max` is rejected. Text values are read from a `## VERDICT` section or a `VERDICT:` line. An optional `field` reads a dotted JSON field instead. Cases are evaluated in order; the first matching case activates its `goto`. Without a match, `default` is activated. If neither applies, the run fails with a reason. A decide uses only `goto` / `default` for transitions; its `next` is ignored.
 
+### Response shape (`accept`)
+
+An `llm` step, including one inside a `map`, may declare the shape its response must have. Without `accept`, any response is published.
+
+```json
+{
+  "id": "extract",
+  "kind": "llm",
+  "role": "roles/extractor.md",
+  "route": "default",
+  "inputs": ["source"],
+  "output": "records",
+  "accept": { "json": true }
+}
+```
+
+- `"json": true`: the response, without surrounding whitespace, must parse as JSON. If the whole response is a single ```` ```json ```` fence, the content of the fence is checked and is what gets published. Nothing else is rewritten or repaired.
+- `"pattern": "<regular expression>"`: the response must match `new RegExp(pattern, "mu")`, so `^` and `$` match at line boundaries. With `json`, the pattern is applied to the content that would be published.
+
+At least one of the two is required, and both may be given. Unknown keys, a `json` value other than `true`, a non-string or invalid pattern, an empty object, and `accept` on another step kind are rejected when the definition is loaded.
+
+A rejected response is never published. It is kept as `rejected-<n>.md` in the step attempt directory and logged as WARN `llm_output_rejected` with the run, step, gateway, model, and reason. A routed call asks the same route entry once more with the same prompt; after a second mismatch it advances to the next entry, as for a transient failure. When no entry is left, the step fails with the JSON parse error or the pattern and the path of the last rejected response. `usage.json` includes the rejected calls, with outcome `rejected`.
+
+Fixture, human, and run-replay responses are checked in the same way but cannot be asked again, so a mismatch fails the step immediately. A rejected human response is moved from `output.md` to `rejected-1.md`; `continue` then starts a new attempt version that waits for a new `output.md`.
+
 ### Map steps
 
 A `map` step reads JSON from its `items` artifact, which must contain an array. For each element it runs the ordered inner `steps` with that element available under `itemArtifact`, then writes the last inner step's text output as the corresponding element of a JSON array at `output`. Inner steps may be `llm` or `exec`; they cannot define workflow transitions or joins. Outer workflow inputs are visible to inner steps, and inner outputs can be passed to later inner steps. `maxConcurrency` optionally limits item concurrency; otherwise `--parallel` is used. A failed map item fails the map step. Each item runs under `<index>.running`; after all inner steps succeed, that directory is renamed to `<index>`. On retry, only completed item directories are reused, and leftover `.running` directories are removed before retrying.

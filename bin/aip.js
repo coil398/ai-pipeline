@@ -228,6 +228,9 @@ async function runLoaded(loaded, runDir, state, parallel) {
         gateways,
         fallbacks,
         attemptDir: context.dir,
+        accept: context.step.accept,
+        runId: path.basename(context.runDir),
+        stepId: context.step.id,
       });
     };
   } else if (llmMode.startsWith("run:")) {

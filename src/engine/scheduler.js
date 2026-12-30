@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { copyFile, rename, rm, writeFile } from "node:fs/promises";
 import { atomicJson, ensureDir, exists, readText } from "../io/files.js";
 import { renderPrompt, runLlm } from "../steps/llm.js";
+import { checkAccept, recordRejected } from "../llm/accept.js";
 import { runExec } from "../steps/exec.js";
 import { chooseCase } from "../steps/decide.js";
 import { saveState } from "./state.js";
@@ -264,8 +265,10 @@ async function executeWork({
       });
       throw error;
     }
-    const output = typeof result === "string" ? result : result.text;
-    await writeFile(path.join(dir, "output.md"), output);
+    const response = typeof result === "string" ? result : result.text;
+    // Routed responses were already re-asked by the router; fixture, human, and
+    // replayed responses cannot be, so a mismatch here fails the step.
+    const checked = step.accept ? checkAccept(step.accept, response) : { text: response };
     const tried = result.tried ?? [{ gateway: "human", result: "success" }];
     const usage = tried.reduce((sum, item) => ({
       inputTokens: sum.inputTokens + (item.usage?.inputTokens ?? 0),
@@ -277,8 +280,21 @@ async function executeWork({
       model: result.model ?? null,
       effort: result.effort ?? null,
       ...usage,
-      tried,
+      tried: checked.reason
+        ? tried.map((item) => ({ ...item, result: "rejected", error: checked.reason }))
+        : tried,
     });
+    if (checked.reason) {
+      const human = (result.gateway ?? "human") === "human";
+      const file = await recordRejected({
+        dir, number: 1, response, reason: checked.reason, runId: state.runId,
+        stepId: step.id, gateway: result.gateway ?? "human", model: result.model ?? null,
+      });
+      // output.md holds only accepted responses; a human input file is moved aside.
+      await rm(path.join(dir, "output.md"), { force: true });
+      throw new Error(`${human ? `human input ${path.join(dir, "output.md")}` : "response"} does not match accept: ${checked.reason}; saved to ${file}`);
+    }
+    await writeFile(path.join(dir, "output.md"), checked.text);
     const current = outputPath(step.output);
     await ensureDir(path.dirname(current));
     await copyFile(path.join(dir, "output.md"), current);
