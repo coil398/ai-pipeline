@@ -208,7 +208,7 @@ async function execute(
     definition,
     definitionDir,
     inputs,
-    resolveInputPath: (id) => state.artifacts[id].path,
+    resolveInput: (id) => state.artifacts[id],
     outputPath: (id) => path.join(runDir, "artifacts", id),
     state,
     gateway,
@@ -228,9 +228,11 @@ async function executeWork({
   definition,
   definitionDir,
   inputs,
-  resolveInputPath,
+  resolveInput,
   outputPath,
-  recordArtifacts = true,
+  recordArtifact = (id, artifact) => {
+    state.artifacts[id] = artifact;
+  },
   isMapInner = false,
   state,
   gateway,
@@ -244,7 +246,12 @@ async function executeWork({
         step,
         prompt,
         gateway,
-        context: { version, runDir, dir },
+        context: {
+          version,
+          runDir,
+          dir,
+          attachments: [...new Set(Object.keys(inputs).map((id) => resolveInput(id).attachments).filter(Boolean))],
+        },
       });
     } catch (error) {
       const tried = error.tried ?? [];
@@ -298,13 +305,7 @@ async function executeWork({
     const current = outputPath(step.output);
     await ensureDir(path.dirname(current));
     await copyFile(path.join(dir, "output.md"), current);
-    if (recordArtifacts) {
-      state.artifacts[step.output] = {
-        path: current,
-        producer: step.id,
-        version,
-      };
-    }
+    recordArtifact(step.output, { path: current, producer: step.id, version });
   } else if (step.kind === "exec") {
     const manifest = {
       runId: state.runId,
@@ -312,10 +313,11 @@ async function executeWork({
       version,
       inputs: {},
       outputs: {},
+      attachments: path.join(dir, "attachments"),
     };
     for (const id of Object.keys(inputs)) {
       manifest.inputs[id] = {
-        path: resolveInputPath(id),
+        path: resolveInput(id).path,
         previous: isMapInner
           ? []
           : await previousArtifactPaths(runDir, id, definition),
@@ -336,13 +338,17 @@ async function executeWork({
       env: { ...process.env, AIP_MANIFEST: manifestFile },
     });
     for (const id of step.outputs) if (!await exists(manifest.outputs[id])) throw new Error(`exec output missing: ${id}`);
+    const attached = await exists(manifest.attachments);
     for (const id of step.outputs) {
       const current = outputPath(id);
       await ensureDir(path.dirname(current));
       await copyFile(manifest.outputs[id], current);
-      if (recordArtifacts) {
-        state.artifacts[id] = { path: current, producer: step.id, version };
-      }
+      recordArtifact(id, {
+        path: current,
+        producer: step.id,
+        version,
+        ...(attached ? { attachments: manifest.attachments } : {}),
+      });
     }
   }
 }
@@ -387,13 +393,12 @@ async function executeMap({ step, version, definition, definitionDir, runDir, st
           const innerDir = path.join(itemRoot, inner.id, "a1");
           await ensureDir(innerDir);
           const inputs = {};
-          const resolveInputPath = (id) =>
-            artifacts[id]?.path ?? state.artifacts[id].path;
+          const resolveInput = (id) => artifacts[id] ?? state.artifacts[id];
           for (const id of inner.inputs ?? []) {
-            inputs[id] = await readText(resolveInputPath(id));
+            inputs[id] = await readText(resolveInput(id).path);
           }
           for (const id of inner.optionalInputs ?? []) {
-            const artifact = artifacts[id] ?? state.artifacts[id];
+            const artifact = resolveInput(id);
             if (!Object.hasOwn(inputs, id) && artifact &&
               !isStaleRerunOptional(artifact, state) && await exists(artifact.path)) {
               inputs[id] = await readText(artifact.path);
@@ -407,16 +412,15 @@ async function executeMap({ step, version, definition, definitionDir, runDir, st
             definition,
             definitionDir,
             inputs,
-            resolveInputPath,
+            resolveInput,
             outputPath: (id) => path.join(itemRoot, "artifacts", id),
-            recordArtifacts: false,
+            recordArtifact: (id, { path: file, attachments }) => {
+              artifacts[id] = { path: file, ...(attachments ? { attachments } : {}) };
+            },
             isMapInner: true,
             state,
             gateway,
           });
-          for (const id of inner.kind === "llm" ? [inner.output] : inner.outputs) {
-            artifacts[id] = { path: path.join(itemRoot, "artifacts", id) };
-          }
         }
         results[index] = await readText(lastOutput(itemRoot));
         await rename(runningItemRoot, completedItemRoot);

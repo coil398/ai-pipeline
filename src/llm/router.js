@@ -14,8 +14,8 @@ const cooldownPath = () =>
   process.env.AIP_COOLDOWN_PATH ??
     path.join(os.homedir(), ".cache", "ai-pipeline", "cooldown.json");
 
-/** @param {{route:string,prompt:string,routes:Record<string,Array<{gateway:string,model:string,effort?:string}>>,gateways:Record<string,any>,attemptDir?:string,accept?:{json?:true,pattern?:string},runId?:string,stepId?:string}} options */
-export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}, attemptDir, accept, runId, stepId, now = () => Date.now() }) {
+/** @param {{route:string,prompt:string,routes:Record<string,Array<{gateway:string,model:string,effort?:string}>>,gateways:Record<string,any>,attemptDir?:string,attachments?:string[],accept?:{json?:true,pattern?:string},runId?:string,stepId?:string}} options */
+export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}, attemptDir, attachments, accept, runId, stepId, now = () => Date.now() }) {
   const routeEntries = routes[route];
   let entries = routeEntries?.length
     ? expandRouteEntries(routeEntries, fallbacks)
@@ -80,7 +80,7 @@ export async function routeLlm({ route, prompt, routes, gateways, fallbacks = {}
             return await (gateway.kind === "openai-chat"
               ? openaiChat(gateway, { ...entry, prompt })
               : gateway.kind === "exec"
-              ? execGateway(gateway, { ...entry, prompt, attemptDir })
+              ? execGateway(gateway, { ...entry, prompt, attemptDir, attachments })
               : Promise.reject(new Error(`unsupported gateway kind: ${gateway.kind}`)));
           } catch (error) {
             if (error.kind === "limit") {

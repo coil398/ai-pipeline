@@ -21,8 +21,12 @@ When the frontier is empty, the run is `completed`. If pending steps cannot exec
 ## Step kinds
 
 - `llm`: `role`, `route`, ordered `inputs`, and one text `output`. The engine builds a prompt from the role text, then `# Inputs` with one `## <artifact id>` section per input, then `# Output` and the output id.
-- `exec`: exactly one of `argv` or `component`, plus `inputs` and `outputs`. The process receives `AIP_MANIFEST`, a JSON file containing run and step ids, version, input paths with previous versions, and output paths.
+- `exec`: exactly one of `argv` or `component`, plus `inputs` and `outputs`. The process receives `AIP_MANIFEST`, a JSON file containing run and step ids, version, input paths with previous versions, output paths, and `attachments`, a directory path for files that accompany the outputs (see [Attachments](#attachments)).
 - `decide`: `source`, `cases` containing `when` arrays, `goto` IDs, and an optional positive integer `max`, plus an optional `default` ID. A decide-level `max` is rejected. Text values are read from a `## VERDICT` section or a `VERDICT:` line. An optional `field` reads a dotted JSON field instead. Cases are evaluated in order; the first matching case activates its `goto`. Without a match, `default` is activated. If neither applies, the run fails with a reason. A decide uses only `goto` / `default` for transitions; its `next` is ignored.
+
+### Attachments
+
+An `exec` step that prepares a prompt can hand files such as images to the `llm` step that reads the prompt. It creates the directory named by `attachments` in its manifest and writes the files directly in it, without subdirectories. When an `llm` step reads any output of that step and runs on an `exec` gateway, the files appear under the same names in the process's working directory, so the prompt names them without a path. Two input artifacts must not attach the same file name. `openai-chat`, fixture, and human responses do not receive the files.
 
 ### Response shape (`accept`)
 

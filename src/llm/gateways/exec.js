@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-/** @param {{argv:string[],limitPatterns?:string[],timeoutMs?:number,outputFile?:string}} gateway @param {{model:string,effort?:string,prompt:string,attemptDir?:string}} request */
+/** @param {{argv:string[],limitPatterns?:string[],timeoutMs?:number,outputFile?:string}} gateway @param {{model:string,effort?:string,prompt:string,attemptDir?:string,attachments?:string[]}} request */
 export async function execGateway(gateway, request) {
   const temporaryAttemptDir = request.attemptDir
     ? undefined
@@ -12,6 +12,9 @@ export async function execGateway(gateway, request) {
   const workdir = path.resolve(attemptDir, "work");
   await rm(workdir, { recursive: true, force: true });
   await mkdir(workdir, { recursive: true });
+  for (const dir of request.attachments ?? []) {
+    for (const name of await readdir(dir)) await link(path.join(dir, name), path.join(workdir, name));
+  }
   const argv = gateway.argv.map((value) =>
     value.replaceAll("{model}", request.model).replaceAll(
       "{effort}",
